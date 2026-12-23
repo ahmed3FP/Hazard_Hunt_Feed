@@ -1,0 +1,40 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ضع هنا User UID الخاص بحساب المالك
+    function isOwner() {
+      return request.auth != null && request.auth.uid == 'PUT_OWNER_UID_HERE';
+    }
+
+    function validReport(d) {
+      return d.keys().hasOnly(['data', 'status', 'created', 'updated'])
+        && d.data is string && d.data.size() < 200000
+        && d.status == 'open'
+        && d.created is string && d.created.size() < 40
+        && d.updated is string && d.updated.size() < 40;
+    }
+
+    match /reports/{id} {
+      // من يملك رابط البلاغ يستطيع فتحه لإضافة صورة «بعد»، والقائمة الكاملة للمالك وحده
+      allow get: if true;
+      allow list, delete: if isOwner();
+      allow create: if isOwner() || (id.size() >= 20 && validReport(request.resource.data));
+      allow update: if isOwner() || (resource.data.status == 'open' && validReport(request.resource.data));
+
+      match /photos/{photo} {
+        function notClosed() {
+          return !exists(/databases/$(database)/documents/reports/$(id))
+            || get(/databases/$(database)/documents/reports/$(id)).data.status == 'open';
+        }
+        allow get: if true;
+        allow list: if isOwner();
+        allow create, update: if (isOwner() || notClosed())
+          && request.resource.data.keys().hasOnly(['data'])
+          && request.resource.data.data is string
+          && request.resource.data.data.size() < 900000;
+        allow delete: if isOwner() || notClosed();
+      }
+    }
+  }
+}
